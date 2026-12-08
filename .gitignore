@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+*.env
+*.token
+.credentials.json
+*.sqlite3
+chats/
+sessions/
+backups/
+.DS_Store
+*~
