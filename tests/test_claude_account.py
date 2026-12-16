@@ -112,6 +112,7 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(args, [binary, "--resume", "session with spaces", "--model", "sonnet"])
             self.assertEqual(env["CLAUDE_CONFIG_DIR"], str(self.root / "existing"))
             self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], TOKEN_B)
+            self.assertEqual(env["CLAUDE_ACCOUNT"], "due")
             self.assertEqual(os.environ["CLAUDE_CODE_OAUTH_TOKEN"], "inherited-token")
         self.assertNotIn(TOKEN_A, output.getvalue())
         self.assertNotIn(TOKEN_B, output.getvalue())
@@ -177,6 +178,7 @@ class ProfileTests(unittest.TestCase):
         self.assertIn(str(self.base), command)
         self.assertEqual(env["CLAUDE_CONFIG_DIR"], str(profile))
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", env)
+        self.assertEqual(env["CLAUDE_ACCOUNT"], "uno")
         self.assertEqual(os.readlink(profile / "projects"), str(self.base / "projects"))
         self.assertEqual((profile / "settings.json").read_text(), '{"model":"opus"}')
         self.assertTrue((self.base / "plugins").is_dir())
@@ -407,8 +409,10 @@ class LoopGuardTests(unittest.TestCase):
             (token_binary, _, token_env), (login_binary, _, login_env) = \
                 (call.args for call in execute.call_args_list)
             # Nessun segno di «gia' passato di qui»: un claude1 figlio resta libero.
-            self.assertEqual(set(token_env) - set(os.environ), {"CLAUDE_CODE_OAUTH_TOKEN"})
-            self.assertEqual(set(login_env) - set(os.environ), {"CLAUDE_CONFIG_DIR"})
+            # CLAUDE_ACCOUNT is only a label for the session: a child launch overwrites it.
+            self.assertEqual(set(token_env) - set(os.environ),
+                             {"CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_ACCOUNT"})
+            self.assertEqual(set(login_env) - set(os.environ), {"CLAUDE_CONFIG_DIR", "CLAUDE_ACCOUNT"})
         self.assertEqual(token_binary, str(self.real))
         self.assertEqual(login_binary, str(self.real))
 

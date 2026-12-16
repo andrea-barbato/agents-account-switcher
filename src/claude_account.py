@@ -175,6 +175,7 @@ def launch(name, args):
     executable = find_claude()
     env = os.environ.copy()
     env["CLAUDE_CODE_OAUTH_TOKEN"] = token
+    env["CLAUDE_ACCOUNT"] = name  # so the session (and its agents) can tell which account it runs on
     print(f"Abbonamento selezionato: {name}; configurazione: {config}", file=sys.stderr)
     os.execve(executable, [executable, *args], env)
 
@@ -335,6 +336,7 @@ def launch_profile(name, args):
     env = os.environ.copy()
     env.pop("CLAUDE_CODE_OAUTH_TOKEN", None)  # deve valere il login del profilo
     env["CLAUDE_CONFIG_DIR"] = str(profile)
+    env["CLAUDE_ACCOUNT"] = name
     print(f"Profilo con login completo: {name}; configurazione: {profile} (condivisa con {base})",
           file=sys.stderr)
     if not (profile / ".credentials.json").exists():

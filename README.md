@@ -161,6 +161,10 @@ I processi aperti in due pannelli tmux possono usare account diversi. Continua
 una stessa chat in un solo processo alla volta. Il token viene scelto all'avvio:
 cambiare un file o un alias non lo cambia dentro un processo gia' attivo.
 
+Il launcher passa a Claude anche `CLAUDE_ACCOUNT` con il nome dell'account (per esempio
+`claude1`): la sessione e i suoi agent possono dire su quale account girano, per esempio
+nella provenienza delle PR, senza mostrare l'email.
+
 Senza alias, il comando equivalente e':
 
 ```bash
@@ -462,7 +466,7 @@ transfer or hidden registration prompt on each destination PC as needed.
 Tokens live outside this repository in
 `~/.local/share/claude-subscriptions/NAME.token`: directory mode 700, files 600.
 The launcher preserves `CLAUDE_CONFIG_DIR` and passes the selected token through
-`CLAUDE_CODE_OAUTH_TOKEN` to the child process. It validates local storage and
+`CLAUDE_CODE_OAUTH_TOKEN` to the child process. It also sets `CLAUDE_ACCOUNT` to the account name (for example `claude1`), so the session and its agents can say which account they run on (for example in the provenance of pull requests) without showing the email. It validates local storage and
 checks for known conflicting authentication settings before starting Claude.
 It does not check token ownership/validity online or control internal client
 fallbacks. Client-reported status or a locally cached account name alone is not
