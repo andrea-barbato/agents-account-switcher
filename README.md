@@ -293,7 +293,8 @@ ricordi della memoria automatica (`projects/*/memory/*.md` della base) scritti
 dal percorso vero passano senza chiedere, come senza profilo. L'hook non cambia
 l'input da se': in modalita' auto un input cambiato da un hook annulla il
 giudizio del classificatore. Anche per questo `--settings` resta riservato al
-launcher.
+launcher, tranne per le regole della modalita' auto (sezione 9): il launcher le
+unisce al proprio.
 
 Se un file condiviso nel profilo diventa una copia separata invece di un link,
 il launcher si ferma senza sovrascrivere nulla: unisci a mano il contenuto nella
@@ -329,7 +330,17 @@ l'avvio se manca il token locale o rileva una delle fonti concorrenti controllat
 
 I token di `setup-token` non supportano Remote Control e i connettori collegati
 su claude.ai; i normali MCP configurati localmente restano disponibili.
-`--bare` e `--settings` non sono supportati dal launcher. Le policy aziendali
+`--bare` e `--settings` non sono supportati dal launcher, con una sola eccezione:
+un JSON scritto nel comando con la sola voce `autoMode`, per dare a una singola
+sessione regole in piu' della modalita' auto. Ogni lista deve contenere
+`"$defaults"`, cosi' le regole di serie di Claude Code restano:
+
+```bash
+claude-account NOME --permission-mode auto \
+  --settings '{"autoMode": {"allow": ["$defaults", "Il deploy su staging si puo fare"]}}'
+```
+
+Un percorso di file o qualunque altra voce fermano l'avvio. Le policy aziendali
 continuano a essere applicate da Claude Code. Non inserire `/login` in una
 sessione avviata con un token se vuoi mantenerne la scelta corrente.
 
@@ -476,7 +487,9 @@ does not install bridges or change their shared selection.
 Anthropic documents one-year setup tokens, subject to expiry, revocation and
 access changes. These tokens cannot establish Remote Control or fetch claude.ai
 connectors; local MCP servers remain available. `/usage` may be unavailable due
-to limited token scopes. The launcher rejects `--bare` and `--settings`.
+to limited token scopes. The launcher rejects `--bare` and `--settings`, except
+for inline JSON holding only `autoMode` (auto mode rules for that one session),
+with `"$defaults"` in every list; file paths and any other key are refused.
 When looking up `claude` it skips any PATH entry that leads back to
 `claude-account` (a link to the launcher itself, or a small script such as a
 `claude1` wrapper that calls it), which would otherwise exec in an endless loop;

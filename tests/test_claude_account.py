@@ -15,6 +15,7 @@ import claude_account as app
 
 TOKEN_A = "sk-ant-oat01-" + "a" * 40
 TOKEN_B = "sk-ant-oat01-" + "b" * 40
+AUTO_MODE = '{"autoMode": {"allow": ["$defaults", "x y"]}}'
 
 
 class AccountTests(unittest.TestCase):
@@ -118,9 +119,40 @@ class AccountTests(unittest.TestCase):
 
     def test_unsupported_auth_flags_fail(self):
         app.save_token("uno", TOKEN_A)
-        for args in (["--bare"], ["--settings=x"], ["--settings", "x"]):
-            with self.subTest(args=args), self.assertRaises(app.AccountError):
-                app.launch("uno", args)
+        for args in (["--bare"], ["--bare=x"], ["--settings=x"], ["--settings", "x"], ["--settings"],
+                     ["--", "--settings", AUTO_MODE], ["--settings", AUTO_MODE, "--settings", AUTO_MODE]):
+            with self.subTest(args=args), patch.object(app.os, "execve") as execute:
+                with self.assertRaises(app.AccountError):
+                    app.launch("uno", args)
+                execute.assert_not_called()
+
+    def test_only_auto_mode_rules_pass_through_settings(self):
+        rules = {"allow": ["$defaults", "x"]}
+        for value in ({}, [], "autoMode", {"apiKeyHelper": "x"}, {"autoMode": rules, "apiKeyHelper": "x"},
+                      {"autoMode": rules, "env": {"ANTHROPIC_API_KEY": "fake"}}, {"autoMode": {}},
+                      {"autoMode": []}, {"autoMode": {**rules, "env": ["$defaults"]}},
+                      {"autoMode": {"allow": ["x"]}}, {"autoMode": {"allow": "$defaults"}},
+                      {"autoMode": {"allow": ["$defaults", {"env": "x"}]}}):
+            with self.subTest(value=value), self.assertRaises(app.AccountError):
+                app.auto_mode_settings(json.dumps(value))
+        settings = self.root / "settings.json"
+        settings.write_text(AUTO_MODE)
+        with self.assertRaises(app.AccountError):
+            app.auto_mode_settings(str(settings))
+        self.assertEqual(app.auto_mode_settings(AUTO_MODE), json.loads(AUTO_MODE))
+
+    def test_token_launch_passes_auto_mode_rules(self):
+        app.save_token("uno", TOKEN_A)
+        for given in (["--settings", AUTO_MODE], ["--settings=" + AUTO_MODE]):
+            with self.subTest(given=given), patch.object(app, "check_settings"), \
+                    patch.object(app.shutil, "which", return_value="/usr/bin/claude"), \
+                    patch.dict(os.environ, {}, clear=True), \
+                    patch.object(app.os, "execve") as execute, contextlib.redirect_stderr(io.StringIO()):
+                app.launch("uno", ["--model", "sonnet", *given, "--", "ciao"])
+                binary, args, _ = execute.call_args.args
+                self.assertEqual(args[:2], [binary, "--settings"])
+                self.assertEqual(json.loads(args[2]), json.loads(AUTO_MODE))
+                self.assertEqual(args[3:], ["--model", "sonnet", "--", "ciao"])
 
     def test_noninteractive_add_never_reads_secret(self):
         with patch.object(app.sys.stdin, "isatty", return_value=False), \
@@ -186,6 +218,13 @@ class ProfileTests(unittest.TestCase):
         (profile / "history.jsonl").write_text("x\n")
         self.assertEqual((self.base / "history.jsonl").read_text(), "x\n")
 
+    def test_profile_adds_auto_mode_rules_to_its_hook(self):
+        _, plain, _ = self.launch()
+        _, args, _ = self.launch(args=["--model", "opus", "--settings", AUTO_MODE, "--", "ciao"])
+        self.assertEqual(args.count("--settings"), 1)
+        self.assertEqual(json.loads(args[2]), {**json.loads(plain[2]), **json.loads(AUTO_MODE)})
+        self.assertEqual(args[3:], ["--model", "opus", "--", "ciao"])
+
     def test_seed_copies_only_safe_keys_once(self):
         self.launch()
         config = app.profiles_root() / "uno" / ".claude.json"
@@ -221,6 +260,8 @@ class ProfileTests(unittest.TestCase):
             self.launch(env={"ANTHROPIC_API_KEY": "fake"})
         with self.assertRaises(app.AccountError):
             self.launch(args=["--settings", "x"])
+        with self.assertRaises(app.AccountError):
+            self.launch(args=["--settings", '{"hooks": {}}'])
 
     def test_main_profile_command(self):
         with patch.object(app, "launch_profile") as launch:
@@ -447,6 +488,15 @@ class LoopGuardTests(unittest.TestCase):
         self.assertTrue(result.stdout.startswith(f"VERO CLAUDE {profile} --settings "), result.stdout)
         self.assertTrue(result.stdout.endswith(" --resume x\n"), result.stdout)
         self.assertIn(f"Saltato {self.root / 'giro' / 'claude'}", result.stderr)
+
+    def test_end_to_end_auto_mode_rules_reach_real_claude(self):
+        env = {"HOME": str(self.home), "PATH": self.path("vero", "python")}
+        result = subprocess.run([str(self.loop), "--model", "x", "--settings", AUTO_MODE, "--", "ciao"],
+                                cwd=self.root, env=env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.count("--settings"), 1, result.stdout)
+        self.assertIn('"autoMode": {"allow": ["$defaults", "x y"]}', result.stdout)
+        self.assertTrue(result.stdout.endswith(" --model x -- ciao\n"), result.stdout)
 
     def test_end_to_end_without_real_claude_stops_with_error(self):
         result = self.run_wrapper("giro")
