@@ -158,14 +158,57 @@ def find_claude():
     raise AccountError("claude non trovato nel PATH.")
 
 
+AUTO_MODE_LISTS = {"environment", "allow", "soft_deny", "hard_deny"}
+
+
+def auto_mode_settings(value):
+    """Il solo --settings accettato da chi chiama: regole della modalita' auto in piu', scritte nel comando.
+
+    Niente percorsi di file: il contenuto potrebbe cambiare dopo il controllo. "$defaults" in ogni lista,
+    perche' senza le regole di serie di Claude Code sparirebbero.
+    """
+    try:
+        data = json.loads(value)
+    except ValueError:
+        data = None
+    rules = data.get("autoMode") if isinstance(data, dict) and set(data) == {"autoMode"} else None
+    if (not isinstance(rules, dict) or not rules or not set(rules) <= AUTO_MODE_LISTS
+            or any(not isinstance(entries, list) or "$defaults" not in entries
+                   or not all(isinstance(entry, str) for entry in entries) for entries in rules.values())):
+        raise AccountError("--settings non supportato, tranne un JSON con la sola voce autoMode e "
+                           "\"$defaults\" in ogni lista: il resto puo' cambiare l'autenticazione.")
+    return {"autoMode": rules}
+
+
+def split_settings(args):
+    """Separa l'eventuale --settings di chi chiama dagli altri argomenti."""
+    settings, rest, pending = {}, [], list(args)
+    while pending:
+        arg = pending.pop(0)
+        flag, equals, value = arg.partition("=")
+        if flag == "--bare":
+            raise AccountError("--bare non supportato: puo' cambiare l'autenticazione.")
+        if flag != "--settings":
+            rest.append(arg)
+            continue
+        if settings:
+            raise AccountError("--settings una volta sola.")
+        # Dopo un "--" sarebbe testo del prompt: si rifiuta, come prima.
+        if "--" in rest:
+            raise AccountError("--settings non supportato dopo \"--\".")
+        if not equals:
+            value = pending.pop(0) if pending else ""
+        settings = auto_mode_settings(value)
+    return settings, rest
+
+
 def launch(name, args):
     token = read_token(name)
     conflicts = sorted(key for key in AUTH_ENV if os.environ.get(key))
     if conflicts:
         raise AccountError("Variabili concorrenti da verificare/rimuovere: " + ", ".join(conflicts))
     # File di impostazioni aggiuntivi potrebbero rimpiazzare il token selezionato.
-    if any(arg.split("=", 1)[0] in {"--settings", "--bare"} for arg in args):
-        raise AccountError("--settings e --bare non supportati: possono cambiare l'autenticazione.")
+    settings, args = split_settings(args)
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude")))
     check_settings(config / "settings.json")
     check_settings(Path("/etc/claude-code/managed-settings.json"))
@@ -176,7 +219,8 @@ def launch(name, args):
     env = os.environ.copy()
     env["CLAUDE_CODE_OAUTH_TOKEN"] = token
     print(f"Abbonamento selezionato: {name}; configurazione: {config}", file=sys.stderr)
-    os.execve(executable, [executable, *args], env)
+    extra = ["--settings", json.dumps(settings)] if settings else []
+    os.execve(executable, [executable, *extra, *args], env)
 
 
 # Profili con login completo (/login): servono per connettori claude.ai e Remote
@@ -207,7 +251,7 @@ def profiles_root():
     return store() / "profiles"
 
 
-def profile_paths_settings(base):
+def profile_paths_settings(base, extra=None):
     """--settings per le sessioni di un profilo: l'hook che tiene i percorsi fuori dai link condivisi.
 
     Un file scritto attraverso un link del profilo (la memoria automatica sta sotto projects/) fa chiedere
@@ -217,7 +261,7 @@ def profile_paths_settings(base):
     hook = Path(__file__).resolve().with_name("percorsi_dei_profili.py")
     command = " ".join(shlex.quote(part) for part in (
         sys.executable or "python3", "-I", "-S", str(hook), str(profiles_root()), str(base)))
-    return json.dumps({"hooks": {"PreToolUse": [{
+    return json.dumps({**(extra or {}), "hooks": {"PreToolUse": [{
         "matcher": "Read|Write|Edit|MultiEdit|NotebookEdit|Bash",
         "hooks": [{"type": "command", "command": command, "timeout": 10}]}]}})
 
@@ -323,8 +367,7 @@ def launch_profile(name, args):
     conflicts = sorted(key for key in AUTH_ENV if os.environ.get(key))
     if conflicts:
         raise AccountError("Variabili concorrenti da verificare/rimuovere: " + ", ".join(conflicts))
-    if any(arg.split("=", 1)[0] in {"--settings", "--bare"} for arg in args):
-        raise AccountError("--settings e --bare non supportati: possono cambiare l'autenticazione.")
+    settings, args = split_settings(args)
     profile, base = prepare_profile(name)
     check_settings(profile / "settings.json")
     check_settings(Path("/etc/claude-code/managed-settings.json"))
@@ -343,9 +386,9 @@ def launch_profile(name, args):
         print("ATTENZIONE: il profilo ha lo stesso account della configurazione base. "
               "Esegui /logout e poi /login, aprendo il link nel browser collegato all'altro account.",
               file=sys.stderr)
-    # --settings prima degli argomenti: dopo un "--" sarebbe testo del prompt. Il launcher rifiuta il
-    # --settings di chi lo chiama, quindi questo e' l'unico.
-    os.execve(executable, [executable, "--settings", profile_paths_settings(base), *args], env)
+    # --settings prima degli argomenti: dopo un "--" sarebbe testo del prompt. E' l'unico: le regole
+    # autoMode di chi chiama sono gia' uscite dagli argomenti ed entrano qui.
+    os.execve(executable, [executable, "--settings", profile_paths_settings(base, settings), *args], env)
 
 
 def main(argv=None):
